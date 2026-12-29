@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { createDocumentSchema } from "@/lib/validations";
 import { createDocument, getUserDocuments } from "@/services/document.service";
+import { isSameOriginRequest } from "@/lib/request-security";
 
 export async function GET() {
   try {

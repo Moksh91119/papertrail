@@ -1,6 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import type { DocumentContent } from "@/lib/validations";
+import type { DocumentContent, UpdateDocumentInput } from "@/lib/validations";
 
 export async function getUserDocuments(userId: string) {
   const documents = await prisma.document.findMany({
@@ -34,18 +34,23 @@ export async function getUserDocuments(userId: string) {
     },
   });
 
-  return documents.map((document) => ({
-    id: document.id,
-    title: document.title,
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
-    owner: document.owner,
-    isOwner: document.ownerId === userId,
-    permission:
-      document.ownerId === userId
-        ? "OWNER"
+  return documents.map((document) => {
+    const isOwner = document.ownerId === userId;
+
+    return {
+      id: document.id,
+      title: document.title,
+      createdAt: document.createdAt,
+      updatedAt: document.updatedAt,
+      version: document.version,
+      owner: document.owner,
+      ownerId: document.ownerId,
+      isOwner,
+      permission: isOwner
+        ? "EDITOR"
         : (document.shares[0]?.permission ?? "VIEWER"),
-  }));
+    };
+  });
 }
 
 export async function createDocument(
@@ -80,9 +85,7 @@ export async function getDocumentById(documentId: string, userId: string) {
         { ownerId: userId },
         {
           shares: {
-            some: {
-              userId,
-            },
+            some: { userId },
           },
         },
       ],
@@ -96,9 +99,7 @@ export async function getDocumentById(documentId: string, userId: string) {
         },
       },
       shares: {
-        where: {
-          userId,
-        },
+        where: { userId },
         select: {
           permission: true,
         },
@@ -106,9 +107,7 @@ export async function getDocumentById(documentId: string, userId: string) {
     },
   });
 
-  if (!document) {
-    return null;
-  }
+  if (!document) return null;
 
   const isOwner = document.ownerId === userId;
 
@@ -121,17 +120,74 @@ export async function getDocumentById(documentId: string, userId: string) {
   };
 }
 
+export type UpdateDocumentResult =
+  | {
+      success: true;
+      document: NonNullable<Awaited<ReturnType<typeof getDocumentById>>>;
+    }
+  | {
+      success: false;
+      reason: "NOT_FOUND" | "FORBIDDEN" | "CONFLICT";
+      currentVersion?: number;
+    };
+
 export async function updateDocument(
   documentId: string,
   userId: string,
-  data: {
-    title?: string;
-    content?: DocumentContent;
-  },
-) {
-  const document = await prisma.document.findFirst({
+  data: UpdateDocumentInput,
+): Promise<UpdateDocumentResult> {
+  const existing = await prisma.document.findFirst({
     where: {
       id: documentId,
+      OR: [
+        { ownerId: userId },
+        {
+          shares: {
+            some: {
+              userId,
+              permission: "EDITOR",
+            },
+          },
+        },
+      ],
+    },
+    select: {
+      id: true,
+      ownerId: true,
+      version: true,
+    },
+  });
+
+  if (!existing) {
+    const accessible = await prisma.document.findFirst({
+      where: {
+        id: documentId,
+        OR: [{ ownerId: userId }, { shares: { some: { userId } } }],
+      },
+      select: { id: true },
+    });
+
+    return {
+      success: false,
+      reason: accessible ? "FORBIDDEN" : "NOT_FOUND",
+    };
+  }
+
+  // Shared editors may update content, but only owners may rename.
+  if (
+    !existing.ownerId ||
+    (data.title !== undefined && existing.ownerId !== userId)
+  ) {
+    return {
+      success: false,
+      reason: "FORBIDDEN",
+    };
+  }
+
+  const result = await prisma.document.updateMany({
+    where: {
+      id: documentId,
+      version: data.expectedVersion,
       OR: [
         { ownerId: userId },
         ...(data.title === undefined
@@ -148,24 +204,43 @@ export async function updateDocument(
           : []),
       ],
     },
-    select: {
-      id: true,
-    },
-  });
-
-  if (!document) return null;
-
-  return prisma.document.update({
-    where: { id: documentId },
     data: {
-      ...(data.title !== undefined && {
-        title: data.title,
-      }),
+      ...(data.title !== undefined && { title: data.title }),
       ...(data.content !== undefined && {
         content: data.content as Prisma.InputJsonValue,
       }),
+      version: {
+        increment: 1,
+      },
     },
   });
+
+  if (result.count === 0) {
+    const current = await prisma.document.findUnique({
+      where: { id: documentId },
+      select: { version: true },
+    });
+
+    return {
+      success: false,
+      reason: current ? "CONFLICT" : "NOT_FOUND",
+      currentVersion: current?.version,
+    };
+  }
+
+  const updated = await getDocumentById(documentId, userId);
+
+  if (!updated) {
+    return {
+      success: false,
+      reason: "NOT_FOUND",
+    };
+  }
+
+  return {
+    success: true,
+    document: updated,
+  };
 }
 
 export async function deleteDocument(documentId: string, userId: string) {

@@ -29,10 +29,11 @@ type DocumentData = {
   ownerId: string;
   isOwner: boolean;
   permission: "VIEWER" | "EDITOR" | null;
+  version: number;
   updatedAt?: string;
 };
 
-type SaveStatus = "saved" | "saving" | "unsaved" | "error";
+type SaveStatus = "saved" | "saving" | "unsaved" | "error" | "conflict";
 
 const EMPTY_CONTENT: JSONContent = {
   type: "doc",
@@ -84,6 +85,7 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
   const inFlightRef = useRef(false);
   const pendingRef = useRef(false);
   const mountedRef = useRef(true);
+  const versionRef = useRef(0);
 
   const editable = Boolean(
     document && (document.isOwner || document.permission === "EDITOR"),
@@ -107,8 +109,10 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
       const updatePayload: {
         title?: string;
         content: JSONContent;
+        expectedVersion: number;
       } = {
         content: contentRef.current,
+        expectedVersion: versionRef.current,
       };
 
       if (document?.isOwner) {
@@ -123,7 +127,27 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
         body: JSON.stringify(updatePayload),
       });
 
-      const payload = await response.json().catch(() => ({}));
+      if (response.status === 409) {
+        const payload = await response.json().catch(() => ({}));
+
+        pendingRef.current = false;
+
+        if (mountedRef.current) {
+          setSaveStatus("conflict");
+          setError(
+            payload.message ||
+              "Another editor changed this document. Reload to get the latest version.",
+          );
+        }
+
+        return;
+      }
+
+      const payload = await response.json();
+
+      if (payload.document?.version !== undefined) {
+        versionRef.current = payload.document.version;
+      }
 
       if (!response.ok) {
         throw new Error(payload.message || "Unable to save document.");
@@ -143,7 +167,11 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
     } finally {
       inFlightRef.current = false;
 
-      if (pendingRef.current && mountedRef.current) {
+      if (
+        pendingRef.current &&
+        mountedRef.current &&
+        saveStatus !== "conflict"
+      ) {
         pendingRef.current = false;
         void saveDocument();
       }
@@ -240,6 +268,7 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
 
         titleRef.current = loadedTitle;
         contentRef.current = loadedContent;
+        versionRef.current = loadedDocument.version;
 
         setDocument(loadedDocument);
         setTitle(loadedTitle);
@@ -289,6 +318,7 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
     saving: "Saving...",
     unsaved: "Unsaved changes",
     error: "Save failed",
+    conflict: "Version conflict",
   }[saveStatus];
 
   if (loading) {
@@ -385,6 +415,24 @@ export default function DocumentEditor({ documentId }: { documentId: string }) {
 
         <EditorToolbar editor={editor} editable={editable} />
       </header>
+      {saveStatus === "conflict" && (
+        <div className="mx-auto mt-4 max-w-4xl px-4">
+          <div className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-amber-900">
+              Your changes were not saved because another editor updated this
+              document. Reload to see the latest version. Your unsaved local
+              changes will be lost.
+            </p>
+
+            <button
+              onClick={() => window.location.reload()}
+              className="shrink-0 rounded-lg bg-zinc-900 px-3 py-2 text-xs font-medium text-white"
+            >
+              Reload latest version
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="mx-auto mt-4 max-w-4xl px-4">

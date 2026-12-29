@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 
 import { shareDocumentSchema, revokeShareSchema } from "@/lib/validations";
+import { isSameOriginRequest } from "@/lib/request-security";
 
 import {
   shareDocument,
@@ -16,6 +17,12 @@ type RouteContext = {
 
 export async function POST(request: NextRequest, context: RouteContext) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return NextResponse.json(
+        { message: "Cross-origin request rejected" },
+        { status: 403 },
+      );
+    }
     const user = await getCurrentUser();
 
     if (!user) {
@@ -117,6 +124,12 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 export async function DELETE(request: NextRequest, context: RouteContext) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return NextResponse.json(
+        { message: "Cross-origin request rejected" },
+        { status: 403 },
+      );
+    }
     const user = await getCurrentUser();
 
     if (!user) {

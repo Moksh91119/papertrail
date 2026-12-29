@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
 import { updateDocumentSchema } from "@/lib/validations";
+import { isSameOriginRequest } from "@/lib/request-security";
 
 import {
   getDocumentById,
@@ -22,12 +23,11 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     }
 
     const { id } = await context.params;
-
     const document = await getDocumentById(id, user.id);
 
     if (!document) {
       return NextResponse.json(
-        { message: "Document not found or you do not have access" },
+        { message: "Document not found or access denied" },
         { status: 404 },
       );
     }
@@ -45,6 +45,12 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
 export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
+    if (!isSameOriginRequest(request)) {
+      return NextResponse.json(
+        { message: "Cross-origin request rejected" },
+        { status: 403 },
+      );
+    }
     const user = await getCurrentUser();
 
     if (!user) {
@@ -52,32 +58,61 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     }
 
     const { id } = await context.params;
-    const body: unknown = await request.json();
 
-    const result = updateDocumentSchema.safeParse(body);
+    let body: unknown;
 
-    if (!result.success) {
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { message: "Request body must be valid JSON" },
+        { status: 400 },
+      );
+    }
+
+    const parsed = updateDocumentSchema.safeParse(body);
+
+    if (!parsed.success) {
       return NextResponse.json(
         {
           message: "Invalid update data",
-          errors: result.error.flatten().fieldErrors,
+          errors: parsed.error.flatten().fieldErrors,
         },
         { status: 400 },
       );
     }
 
-    const document = await updateDocument(id, user.id, result.data);
+    const outcome = await updateDocument(id, user.id, parsed.data);
 
-    if (!document) {
+    if (!outcome.success) {
+      if (outcome.reason === "CONFLICT") {
+        return NextResponse.json(
+          {
+            message:
+              "This document was changed by another editor. Reload it before saving again.",
+            code: "DOCUMENT_VERSION_CONFLICT",
+            currentVersion: outcome.currentVersion,
+          },
+          { status: 409 },
+        );
+      }
+
+      if (outcome.reason === "FORBIDDEN") {
+        return NextResponse.json(
+          { message: "You do not have permission to edit this document" },
+          { status: 403 },
+        );
+      }
+
       return NextResponse.json(
-        {
-          message: "Document not found or you do not have edit access",
-        },
+        { message: "Document not found" },
         { status: 404 },
       );
     }
 
-    return NextResponse.json({ document });
+    return NextResponse.json({
+      document: outcome.document,
+    });
   } catch (error) {
     console.error("Update document error:", error);
 
@@ -90,6 +125,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
 export async function DELETE(_request: NextRequest, context: RouteContext) {
   try {
+    if (!isSameOriginRequest(_request)) {
+      return NextResponse.json(
+        { message: "Cross-origin request rejected" },
+        { status: 403 },
+      );
+    }
     const user = await getCurrentUser();
 
     if (!user) {
@@ -97,14 +138,11 @@ export async function DELETE(_request: NextRequest, context: RouteContext) {
     }
 
     const { id } = await context.params;
-
     const deleted = await deleteDocument(id, user.id);
 
     if (!deleted) {
       return NextResponse.json(
-        {
-          message: "Document not found or you are not the owner",
-        },
+        { message: "Document not found or you are not the owner" },
         { status: 404 },
       );
     }
