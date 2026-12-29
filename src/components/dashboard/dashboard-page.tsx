@@ -38,7 +38,6 @@ function extractCreatedDocument(payload: unknown): DocumentItem | null {
   if (!payload || typeof payload !== "object") return null;
 
   const data = payload as Record<string, unknown>;
-
   const document = data.document ?? data.data ?? data;
 
   if (
@@ -64,9 +63,6 @@ export default function DashboardPage() {
   const [error, setError] = useState("");
 
   const fetchDocuments = useCallback(async () => {
-    setLoading(true);
-    setError("");
-
     try {
       const response = await fetch("/api/documents", {
         method: "GET",
@@ -81,6 +77,7 @@ export default function DashboardPage() {
       }
 
       setDocuments(extractDocuments(payload));
+      setError("");
     } catch (err) {
       setError(
         err instanceof Error
@@ -93,8 +90,45 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    void fetchDocuments();
-  }, [fetchDocuments]);
+    const controller = new AbortController();
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/documents", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        const payload = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(payload.message || "Unable to load your documents.");
+        }
+
+        setDocuments(extractDocuments(payload));
+        setError("");
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Something went wrong while loading documents.",
+        );
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    })();
+
+    return () => controller.abort();
+  }, []);
+
+  async function handleRefresh() {
+    setLoading(true);
+    await fetchDocuments();
+  }
 
   async function handleCreateDocument() {
     if (isCreating) return;
@@ -139,8 +173,6 @@ export default function DashboardPage() {
   }
 
   async function handleDeleteDocument(id: string) {
-    setError("");
-
     try {
       const response = await fetch(`/api/documents/${id}`, {
         method: "DELETE",
@@ -160,7 +192,6 @@ export default function DashboardPage() {
       setError(
         err instanceof Error ? err.message : "Unable to delete document.",
       );
-
       throw err;
     }
   }
@@ -251,7 +282,7 @@ export default function DashboardPage() {
             </div>
 
             <button
-              onClick={() => void fetchDocuments()}
+              onClick={handleRefresh}
               disabled={loading}
               className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
             >

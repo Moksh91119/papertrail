@@ -73,14 +73,16 @@ export async function createDocument(
 }
 
 export async function getDocumentById(documentId: string, userId: string) {
-  return prisma.document.findFirst({
+  const document = await prisma.document.findFirst({
     where: {
       id: documentId,
       OR: [
         { ownerId: userId },
         {
           shares: {
-            some: { userId },
+            some: {
+              userId,
+            },
           },
         },
       ],
@@ -94,13 +96,29 @@ export async function getDocumentById(documentId: string, userId: string) {
         },
       },
       shares: {
+        where: {
+          userId,
+        },
         select: {
-          userId: true,
           permission: true,
         },
       },
     },
   });
+
+  if (!document) {
+    return null;
+  }
+
+  const isOwner = document.ownerId === userId;
+
+  return {
+    ...document,
+    isOwner,
+    permission: isOwner
+      ? "EDITOR"
+      : (document.shares[0]?.permission ?? "VIEWER"),
+  };
 }
 
 export async function updateDocument(

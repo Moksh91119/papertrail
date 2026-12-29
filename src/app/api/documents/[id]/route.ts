@@ -27,17 +27,17 @@ export async function GET(_request: NextRequest, context: RouteContext) {
 
     if (!document) {
       return NextResponse.json(
-        { message: "Document not found" },
+        { message: "Document not found or you do not have access" },
         { status: 404 },
       );
     }
 
     return NextResponse.json({ document });
   } catch (error) {
-    console.error("Get document error:", error);
+    console.error("GET document error:", error);
 
     return NextResponse.json(
-      { message: "Failed to fetch document" },
+      { message: "Unable to fetch document" },
       { status: 500 },
     );
   }
@@ -71,7 +71,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     if (!document) {
       return NextResponse.json(
         {
-          message: "Document not found or you don't have edit access",
+          message: "Document not found or you do not have edit access",
         },
         { status: 404 },
       );
