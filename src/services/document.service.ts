@@ -116,14 +116,18 @@ export async function updateDocument(
       id: documentId,
       OR: [
         { ownerId: userId },
-        {
-          shares: {
-            some: {
-              userId,
-              permission: "EDITOR",
-            },
-          },
-        },
+        ...(data.title === undefined
+          ? [
+              {
+                shares: {
+                  some: {
+                    userId,
+                    permission: "EDITOR" as const,
+                  },
+                },
+              },
+            ]
+          : []),
       ],
     },
     select: {

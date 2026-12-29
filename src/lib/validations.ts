@@ -27,4 +27,13 @@ export const updateDocumentSchema = z
     message: "At least one field must be provided",
   });
 
+export const shareDocumentSchema = z.object({
+  email: z.string().trim().email("Invalid email address"),
+  permission: z.enum(["VIEWER", "EDITOR"]),
+});
+
+export const revokeShareSchema = z.object({
+  email: z.string().trim().email("Invalid email address"),
+});
+
 export type DocumentContent = z.infer<typeof documentContentSchema>;
